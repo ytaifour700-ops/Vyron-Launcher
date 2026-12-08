@@ -1,0 +1,71 @@
+name: Build Windows installer
+
+
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - '**'
+    tags:
+      - 'v*'
+    paths:
+      - 'VYRON-Launcher-source.zip'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Find the project (unzip if needed)
+        run: |
+          if [ -f package.json ]; then
+            PROJECT="."
+          elif [ -f VYRON-Launcher-source.zip ]; then
+            mkdir -p _src
+            unzip -q -o VYRON-Launcher-source.zip -d _src
+            PROJECT=$(dirname "$(find _src -name package.json -not -path '*/node_modules/*' | head -n 1)")
+          else
+            echo "Projet introuvable : depose VYRON-Launcher-source.zip a la racine du depot." >&2
+            exit 1
+          fi
+          echo "Projet : $PROJECT"
+          echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: cd "$PROJECT" && npm install
+
+      - name: Run tests (information only)
+        continue-on-error: true
+        run: cd "$PROJECT" && npm test
+
+      - name: Build installer
+        run: cd "$PROJECT" && npx electron-builder --win nsis --x64 --publish never
+
+      - name: Collect installer
+        run: |
+          mkdir -p out
+          cp "$PROJECT"/dist/*.exe out/
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VYRON-Launcher-Setup
+          path: out/*.exe
+
+      - name: Publish release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" out/*.exe --title "VYRON Launcher $GITHUB_REF_NAME" --generate-notes
